@@ -1,0 +1,24 @@
+import { useEffect, useState } from 'react';
+import AppLayout from '@/components/layout/AppLayout';
+import { useUnreadNotifications } from '@/hooks/useUnreadNotifications';
+import { usePendingVibeRequests, respondVibeRequest } from '@/hooks/useVibeRequests';
+import { api, request } from '@/lib/api';
+import { formatDistanceToNow } from 'date-fns';
+import { Check, X, Shield, Heart } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { toast } from 'sonner';
+type Notice = { id: string; kind: string; resource_type: string; resource_id: string; created_at: string; read_at: string | null; actor?: { username: string; avatar_url: string | null } };
+const descriptions: Record<string, string> = { follow: 'started vibing with you', like: 'liked your post', comment: 'commented on your post', share: 'shared your post', message: 'sent you a message', vibe_request: 'wants to vibe with you', vibe_accepted: 'accepted your vibe request 🎉', story_reaction: 'reacted to your story', story_reply: 'replied to your story' };
+const Notifications = () => {
+  const { markAsRead } = useUnreadNotifications(), { requests, refetch } = usePendingVibeRequests();
+  const [notices, setNotices] = useState<Notice[]>([]), [loading, setLoading] = useState(true), [error, setError] = useState('');
+  useEffect(() => { void markAsRead().catch(e => setError(e.message)); }, [markAsRead]);
+  useEffect(() => { let active = true; const refresh = async () => { try { const data = await request<{ data: Notice[] }>('/api/v2/notifications'); if (active) { setNotices(data.data); setError(''); } } catch (e) { if (active) setError((e as Error).message); } finally { if (active) setLoading(false); } }; void refresh(); const channel = api.channel('notifications-page').on('change', { event: '*', table: 'notifications' }, () => void refresh()).subscribe(); return () => { active = false; api.removeChannel(channel); }; }, []);
+  const respond = async (id: string, accept: boolean) => { const { error } = await respondVibeRequest(id, accept); if (error) toast.error(error); else { toast.success(accept ? 'Vibe request accepted! 🎉' : 'Vibe request declined'); refetch(); } };
+  const destination = (n: Notice) => n.kind === 'message' ? '/messages' : ['like', 'comment', 'share'].includes(n.kind) ? `/post/${n.resource_id}` : n.resource_type === 'stories' ? `/?story=${n.resource_id}` : `/profile/${n.actor?.username || ''}`;
+  return <AppLayout><div className="max-w-[650px] mx-auto"><div className="flex justify-between mb-6"><h1 className="text-xl font-bold">Notifications</h1><button className="text-sm text-primary" onClick={() => void markAsRead().catch(e => toast.error(e.message))}>Mark all read</button></div>
+    {requests.length > 0 && <div className="floating-card-static mb-4 overflow-hidden"><h2 className="text-xs font-semibold px-5 py-3 flex items-center gap-2 text-primary uppercase tracking-wider border-b border-border/10"><Shield size={16} />Vibe Requests ({requests.length})</h2>{requests.map(r => <div key={r.id} className="flex items-center gap-3 px-5 py-3"><Link to={`/profile/${r.username}`} className="flex-1 text-sm"><b>{r.username}</b> wants to vibe with you</Link><button aria-label={`Accept ${r.username}`} onClick={() => respond(r.id, true)} className="rounded-full p-2 btn-primary-glass"><Check size={16} /></button><button aria-label={`Decline ${r.username}`} onClick={() => respond(r.id, false)} className="rounded-full p-2 bg-accent"><X size={16} /></button></div>)}</div>}
+    {error && <p role="alert" className="p-5 text-sm">{error}</p>}{loading ? <p role="status" className="text-center py-16">Loading notifications…</p> : !notices.length && !requests.length ? <div className="floating-card-static text-center py-16"><p className="text-lg mb-2">No notifications yet</p><p className="text-sm text-muted-foreground">New connections, replies, and reactions will appear here.</p></div> : <div className="floating-card-static overflow-hidden">{notices.filter(n => n.kind !== 'vibe_request').map(n => <div key={n.id} className="flex items-center gap-3 px-5 py-3 hover:bg-accent/30 border-b border-border/10 last:border-0"><Link to={`/profile/${n.actor?.username}`}><img src={n.actor?.avatar_url || `https://ui-avatars.com/api/?name=${encodeURIComponent(n.actor?.username || 'V')}&background=random`} alt="" className="w-10 h-10 rounded-full object-cover" /></Link><Link to={destination(n)} className="flex-1 min-w-0"><p className="text-sm"><b>{n.actor?.username || 'A viber'}</b> {descriptions[n.kind] || 'connected with you'}</p><p className="text-xs text-muted-foreground mt-1">{formatDistanceToNow(new Date(n.created_at), { addSuffix: true })}</p></Link><Heart size={16} className="text-primary" />{!n.read_at && <span aria-label="Unread" className="w-2 h-2 rounded-full bg-primary" />}</div>)}</div>}
+  </div></AppLayout>;
+};
+export default Notifications;
